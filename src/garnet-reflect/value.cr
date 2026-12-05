@@ -1,7 +1,7 @@
 module Garnet::Reflect
   # Stack-allocated scalar value used by zero-allocation animation tracks and
   # expression evaluators when reading reflected fields directly.
-  alias ScalarValue = Bool | Int64 | Float64 | String | Nil
+  alias ScalarValue = Bool | Int64 | Float64 | String?
 
   # Open, compile-time extensible codec registry.
   #
