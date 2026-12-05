@@ -1,0 +1,7 @@
+name: garnet-reflect
+description: Compile-time type reflection, zero-allocation field accessors, and streaming binary/JSON codecs for Garnet
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+authors:
+  - Stephen Belanger <admin@stephenbelanger.com>
