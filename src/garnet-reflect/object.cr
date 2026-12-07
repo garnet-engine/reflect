@@ -53,12 +53,18 @@ module Garnet::Reflect
       {% verbatim do %}
         @@__reflect_type_info : Garnet::Reflect::TypeInfo? = nil
 
+        # Clears the memoized `TypeInfo` so dynamic hot-reloads regenerate
+        # updated labels, bounds, defaults, and visibility rules.
+        def self.reset_reflect_type_info! : Nil
+          @@__reflect_type_info = nil
+        end
+
         # Static compile-time reflection metadata, memoized per type.
         def self.reflect_type_info : Garnet::Reflect::TypeInfo
           @@__reflect_type_info ||= begin
             {% begin %}
               {% ann = @type.annotation(Garnet::Reflect::Type) %}
-              {% id = (ann && ann[:id]) ? ann[:id] : @type.name.gsub(/::/, ".").underscore %}
+              {% id = (ann && ann[:id]) ? ann[:id] : @type.name.gsub(/::/, ".").underscore.stringify %}
               {% version = (ann && ann[:version]) ? ann[:version] : 1 %}
               {% role_sym = (ann && ann[:role]) ? ann[:role] : :record %}
               {% live = (ann && ann[:live] != nil) ? ann[:live] : true %}

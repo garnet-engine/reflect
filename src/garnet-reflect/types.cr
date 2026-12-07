@@ -59,6 +59,14 @@ module Garnet::Reflect
     def label : String
       to_s.underscore
     end
+
+    def self.from_label(name : String) : self
+      from_label?(name) || raise Error.new("Unknown Reflect::FieldKind #{name.inspect}", code: "invalid_kind")
+    end
+
+    def self.from_label?(name : String) : self?
+      values.find { |val| val.label == name } || parse?(name)
+    end
   end
 
   # High-level role of a reflected type.
@@ -72,6 +80,14 @@ module Garnet::Reflect
 
     def label : String
       to_s.underscore
+    end
+
+    def self.from_label(name : String) : self
+      from_label?(name) || raise Error.new("Unknown Reflect::TypeRole #{name.inspect}", code: "invalid_role")
+    end
+
+    def self.from_label?(name : String) : self?
+      values.find { |val| val.label == name } || parse?(name)
     end
   end
 
@@ -151,6 +167,23 @@ module Garnet::Reflect
         json.field "message", @message if @message
       end
     end
+
+    def self.from_json_any(any : JSON::Any) : self
+      obj = any.as_h
+      kind_str = obj["kind"].as_s
+      kind = Kind.values.find { |val| val.to_s.underscore == kind_str } ||
+             Kind.parse?(kind_str) ||
+             raise Error.new("Unknown Reflect::Constraint kind #{kind_str.inspect}", code: "invalid_constraint")
+      new(
+        kind,
+        min: obj["min"]?.try { |v| v.as_f? || v.as_i64?.try(&.to_f64) },
+        max: obj["max"]?.try { |v| v.as_f? || v.as_i64?.try(&.to_f64) },
+        step: obj["step"]?.try { |v| v.as_f? || v.as_i64?.try(&.to_f64) },
+        pattern: obj["pattern"]?.try(&.as_s?),
+        name: obj["name"]?.try(&.as_s?),
+        message: obj["message"]?.try(&.as_s?),
+      )
+    end
   end
 
   # Optional fixed-point quantization settings for replicated float fields.
@@ -178,6 +211,22 @@ module Garnet::Reflect
     def decode(raw : UInt64) : Float64
       clamped = raw > max_raw ? max_raw : raw
       @min + (clamped.to_f64 / max_raw.to_f64) * (@max - @min)
+    end
+
+    def to_json(json : JSON::Builder) : Nil
+      json.object do
+        json.field "min", @min
+        json.field "max", @max
+        json.field "bits", @bits
+      end
+    end
+
+    def self.from_json_any(any : JSON::Any) : self
+      obj = any.as_h
+      min = obj["min"].as_f? || obj["min"].as_i64.to_f64
+      max = obj["max"].as_f? || obj["max"].as_i64.to_f64
+      bits = obj["bits"]?.try(&.as_i) || 16
+      new(min, max, bits)
     end
   end
 
@@ -217,6 +266,17 @@ module Garnet::Reflect
         end
       end
     end
+
+    def self.from_json_any(any : JSON::Any) : self
+      obj = any.as_h
+      if expr = obj["expression"]?.try(&.as_s?)
+        expression(expr)
+      elsif fld = obj["field"]?.try(&.as_s?)
+        sibling(fld, obj["equals"]? || JSON::Any.new(nil))
+      else
+        new
+      end
+    end
   end
 
   # One variant of a `FieldKind::TaggedUnion`.
@@ -234,6 +294,12 @@ module Garnet::Reflect
         json.field "type", @type_name
         json.field "fields", @fields
       end
+    end
+
+    def self.from_json_any(any : JSON::Any) : self
+      obj = any.as_h
+      fields = obj["fields"]?.try(&.as_a.map { |item| FieldInfo.from_json_any(item) }) || [] of FieldInfo
+      new(obj["tag"].as_s, obj["type"].as_s, fields)
     end
   end
 
@@ -345,10 +411,56 @@ module Garnet::Reflect
         json.field "event_slot", @event_slot if @event_slot
         json.field "custom_type", @custom_type if @custom_type
         json.field "replicate", true if @replicate
+        json.field "quantization", @quantization if @quantization
+        json.field "authority", @authority.to_s if @authority
         json.field "interpolate", true if @interpolate
         json.field "animate", true if @animate
         json.field "save", true if @save
+        json.field "expose", false unless @expose
       end
+    end
+
+    # ameba:disable Metrics/CyclomaticComplexity
+    def self.from_json_any(any : JSON::Any) : self
+      obj = any.as_h
+      authority = case obj["authority"]?.try(&.as_s?)
+                  when "server" then :server
+                  when "client" then :client
+                  when "shared" then :shared
+                  else               nil
+                  end
+      new(
+        obj["index"].as_i,
+        obj["name"].as_s,
+        obj["key"].as_s,
+        FieldKind.from_label(obj["kind"].as_s),
+        obj["type"].as_s,
+        required: obj["required"]?.try(&.as_bool?) != false,
+        default: obj["default"]?,
+        label: obj["label"]?.try(&.as_s?),
+        doc: obj["doc"]?.try(&.as_s?),
+        group: obj["group"]?.try(&.as_s?),
+        units: obj["units"]?.try(&.as_s?),
+        read_only: obj["read_only"]?.try(&.as_bool?) == true,
+        constraints: obj["constraints"]?.try(&.as_a.map { |c| Constraint.from_json_any(c) }) || [] of Constraint,
+        visibility: obj["visible_if"]?.try { |v| VisibilityRule.from_json_any(v) },
+        options: obj["options"]?.try(&.as_a.map(&.as_s)),
+        element: obj["element"]?.try { |e| FieldInfo.from_json_any(e) },
+        children: obj["children"]?.try(&.as_a.map { |c| FieldInfo.from_json_any(c) }),
+        variants: obj["variants"]?.try(&.as_a.map { |v| VariantInfo.from_json_any(v) }),
+        tag_field: obj["tag_field"]?.try(&.as_s?),
+        reference_type: obj["reference_type"]?.try(&.as_s?),
+        required_components: obj["required_components"]?.try(&.as_a.map(&.as_s)),
+        event_slot: obj["event_slot"]?.try(&.as_s?),
+        custom_type: obj["custom_type"]?.try(&.as_s?),
+        replicate: obj["replicate"]?.try(&.as_bool?) == true,
+        quantization: obj["quantization"]?.try { |q| Quantization.from_json_any(q) },
+        authority: authority,
+        interpolate: obj["interpolate"]?.try(&.as_bool?) == true,
+        animate: obj["animate"]?.try(&.as_bool?) == true,
+        save: obj["save"]?.try(&.as_bool?) == true,
+        expose: obj["expose"]?.try(&.as_bool?) != false,
+      )
     end
   end
 
@@ -420,6 +532,26 @@ module Garnet::Reflect
         json.field "live", @live
         json.field "fields", @fields
       end
+    end
+
+    def self.from_json(source : String) : self
+      from_json_any(JSON.parse(source))
+    end
+
+    def self.from_json_any(any : JSON::Any) : self
+      obj = any.as_h
+      fields = obj["fields"]?.try(&.as_a.map { |f| FieldInfo.from_json_any(f) }) || [] of FieldInfo
+      new(
+        obj["id"].as_s,
+        obj["type"].as_s,
+        fields,
+        version: obj["version"]?.try(&.as_i) || 1,
+        role: obj["role"]?.try { |r| TypeRole.from_label(r.as_s) } || TypeRole::Record,
+        label: obj["label"]?.try(&.as_s?),
+        category: obj["category"]?.try(&.as_s?),
+        description: obj["description"]?.try(&.as_s?),
+        live: obj["live"]?.try(&.as_bool?) != false,
+      )
     end
   end
 

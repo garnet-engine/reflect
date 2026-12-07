@@ -273,4 +273,46 @@ describe Garnet::Reflect do
     state.score.should eq(42)
     state.paused?.should be_true
   end
+
+  it "round-trips TypeInfo through JSON and supports default type IDs and cache resets" do
+    original = ReflectEnemy.reflect_type_info
+    json = original.to_json
+    restored = Garnet::Reflect::TypeInfo.from_json(json)
+
+    restored.id.should eq(original.id)
+    restored.type_name.should eq(original.type_name)
+    restored.version.should eq(original.version)
+    restored.role.should eq(original.role)
+    restored.label.should eq(original.label)
+    restored.category.should eq(original.category)
+    restored.description.should eq(original.description)
+    restored.live?.should eq(original.live?)
+    restored.fields.size.should eq(original.fields.size)
+    restored.to_json.should eq(json)
+
+    # Resetting memoized TypeInfo regenerates a fresh descriptor.
+    ReflectEnemy.reset_reflect_type_info!
+    regenerated = ReflectEnemy.reflect_type_info
+    regenerated.same?(original).should be_false
+    regenerated.to_json.should eq(json)
+  end
+end
+
+struct ReflectDefaultIdSample
+  include Garnet::Reflect::Object
+
+  @[Garnet::Reflect::Field(label: "Value")]
+  getter value : Int32 = 7
+
+  def initialize(@value = 7)
+  end
+end
+
+describe "Garnet::Reflect default type ID" do
+  it "derives a string ID automatically when @[Reflect::Type(id: ...)] is omitted" do
+    info = ReflectDefaultIdSample.reflect_type_info
+    info.id.should eq("reflect_default_id_sample")
+    info.fields.size.should eq(1)
+    info.fields[0].default.should eq(JSON::Any.new(7_i64))
+  end
 end
